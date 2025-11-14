@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Controle Carga/Descarga — Sincronizado</title>
+  <style>
+    :root{--bg:#f6f7fb;--card:#fff;--accent:#1f6feb}
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:12px;background:var(--bg);color:#111}
+    header{display:flex;align-items:center;gap:12px}
+    h1{font-size:18px;margin:0}
+    .container{display:grid;grid-template-columns:360px 1fr;gap:12px;margin-top:12px}
+    .card{background:var(--card);padding:12px;border-radius:10px;box-shadow:0 2px 6px rgba(0,0,0,.06)}
+    label{font-size:13px;color:#333}
+    input,textarea,select,button{font-size:14px}
+    input,textarea,select{width:100%;padding:8px;border-radius:8px;border:1px solid #ddd;margin-top:6px}
+    textarea{min-height:90px}
+    button{padding:8px 10px;border-radius:8px;border:0;background:var(--accent);color:#fff;cursor:pointer}
+    button.ghost{background:#eee;color:#111}
+    .small{font-size:13px;color:#666}
+    #lists{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+    .list-item{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:8px;border:1px solid #eee;background:#fafafa}
+    .qr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:10px}
+    .qr-card{text-align:center;padding:8px;border-radius:8px;border:1px solid #f0f0f0;background:#fff}
+    video{width:320px;height:240px;background:#000;border-radius:8px}
+    table{width:100%;border-collapse:collapse}
+    th,td{padding:6px;border-bottom:1px solid #eee;text-align:left}
+    .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+    .totals{display:flex;gap:12px;align-items:center;margin-top:8px}
+    .badge{background:#f0f4ff;padding:6px 10px;border-radius:999px}
+    .status{margin-top:8px;padding:8px;border-radius:8px;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+    @media(max-width:900px){.container{grid-template-columns:1fr;}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Controle de Carga/Descarga — Sincronizado</h1>
+    <div class="small">(Usa Firebase Firestore; se não configurar, usa localStorage)</div>
+  </header>
+
+  <div class="container">
+    <!-- coluna esquerda: criação e listas -->
+    <div>
+      <div class="card">
+        <h3 style="margin:0">Criar Viagem (salvar na nuvem)</h3>
+        <label>Motorista</label>
+        <input id="txtMotoristaViagem" placeholder="Nome do motorista" />
+        <label>Linha (ex: Linha 1)</label>
+        <input id="txtLinha" placeholder="Ex: Linha 1" />
+        <label>Semana / Data (ex: Semana 46 - 10/11/2025)</label>
+        <input id="txtSemana" placeholder="Ex: Semana 46" />
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button id="btnSalvarViagem">Salvar Viagem</button>
+          <button id="btnLimparViagem" class="ghost">Limpar</button>
+        </div>
+        <div class="small" style="margin-top:8px">Ao salvar, a viagem fica armazenada na nuvem (Firestore) e disponível em outros aparelhos.</div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3 style="margin:0">Gerar QR Codes (separado)</h3>
+        <label>Nomes das peças (um por linha)</label>
+        <textarea id="txtNomesQR" placeholder="Cole os nomes - um por linha"></textarea>
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <button id="btnGerarQR">Gerar QR Codes</button>
+          <button id="btnLimparQR" class="ghost">Limpar</button>
+        </div>
+        <div id="qrArea" style="margin-top:10px"></div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3 style="margin:0">Viagens Salvas</h3>
+        <div id="lists"></div>
+      </div>
+    </div>
+
+    <!-- coluna direita: câmera e registros -->
+    <div>
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <strong>Viagem selecionada:</strong>
+            <div id="selViagem" class="small">(nenhuma) — selecione uma viagem à esquerda</div>
+          </div>
+          <div>
+            <label>Operação</label>
+            <select id="selOperacao"><option value="">-- selecione --</option><option value="Carregamento">Carregamento</option><option value="Descarga">Descarga</option></select>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:12px;margin-top:12px;align-items:flex-start">
+          <div>
+            <video id="video" playsinline></video>
+            <canvas id="canvas" width="320" height="240" style="display:none"></canvas>
+            <div class="actions">
+              <button id="btnStart">Iniciar Câmera</button>
+              <button id="btnStop" class="ghost">Parar Câmera</button>
+            </div>
+            <div id="cameraStatus" class="small status">Câmera: inativa</div>
+          </div>
+
+          <div style="flex:1">
+            <div class="totals">
+              <div class="badge">Total carregado: <span id="totalCarregado">0</span></div>
+              <div class="badge">Total descarregado: <span id="totalDescarg">0</span></div>
+            </div>
+            <div style="margin-top:8px">
+              <div class="small">Últimos registros</div>
+              <div id="log" style="max-height:300px;overflow:auto;margin-top:8px"></div>
+            </div>
+            <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end">
+              <button id="btnExport">Exportar planilha da viagem (.xlsx)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:12px">
+        <h3 style="margin:0">Status & Ajuda Rápida</h3>
+        <div class="small">Siga estes passos:</div>
+        <ol class="small">
+          <li>Crie e <strong>salve a viagem</strong> no painel à esquerda.</li>
+          <li>Selecione a viagem na lista e escolha a operação (Carregamento/Descarga).</li>
+          <li>Clique em <strong>Iniciar Câmera</strong> e permita o acesso quando o navegador pedir.</li>
+          <li>Escaneie os QR Codes — o sistema faz o som e registra as quantidades, sincronizando na nuvem.</li>
+        </ol>
+        <div id="helpMsg" class="small" style="margin-top:8px;color:#a33"></div>
+      </div>
+    </div>
+  </div>
+
+  <audio id="beep" src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA="></audio>
+
+  <!-- dependências -->
+  <script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.0/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+
+  <!-- Firebase 9 compat (usamos compat para simplicidade) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore-compat.js"></script>
+
+  <script>
+    /**
+     * CONFIGURAÇÃO FIREBASE
+     * Substitua `null` por seu firebaseConfig (objeto). Exemplo:
+     * const firebaseConfig = { apiKey: "...", authDomain: "...", projectId: "...", storageBucket: "...", messagingSenderId: "...", appId: "..." };
+     */
+    const firebaseConfig = null;
+
+    let useFirestore = false;
+    let db = null;
+    if(firebaseConfig){
+      try{
+        firebase.initializeApp(firebaseConfig);
+        db = firebase.firestore();
+        useFirestore = true;
+        console.log('Firestore habilitado');
+      }catch(e){
+        console.error('Erro ao inicializar Firebase', e);
+        useFirestore = false;
+      }
+    } else {
+      console.log('Firebase não configurado — usando localStorage como fallback.');
+    }
+
+    // Storage keys (fallback)
+    const KEY_LISTS = 'sistema_trip_lists_v1';
+    const KEY_RECORDS = 'sistema_trip_records_v1';
+
+    let lists = [];
+    let records = {};
+    let currentTripId = null;
+    let currentTrip = null;
+
+    // UI refs
+    const listsDiv = document.getElementById('lists');
+    const btnSalvarViagem = document.getElementById('btnSalvarViagem');
+    const btnLimparViagem = document.getElementById('btnLimparViagem');
+    const txtLinha = document.getElementById('txtLinha');
+    const txtSemana = document.getElementById('txtSemana');
+    const txtMotoristaViagem = document.getElementById('txtMotoristaViagem');
+
+    const txtNomesQR = document.getElementById('txtNomesQR');
+    const btnGerarQR = document.getElementById('btnGerarQR');
+    const btnLimparQR = document.getElementById('btnLimparQR');
+    const qrArea = document.getElementById('qrArea');
+
+    const selViagem = document.getElementById('selViagem');
+    const selOperacao = document.getElementById('selOperacao');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const btnStart = document.getElementById('btnStart');
+    const btnStop = document.getElementById('btnStop');
+    const logBox = document.getElementById('log');
+    const totalCarregadoSpan = document.getElementById('totalCarregado');
+    const totalDescargSpan = document.getElementById('totalDescarg');
+    const btnExport = document.getElementById('btnExport');
+    const cameraStatus = document.getElementById('cameraStatus');
+    const helpMsg = document.getElementById('helpMsg');
+    const beep = document.getElementById('beep');
+
+    function sanitizeFileName(name){ return name.replace(/[\\/:*?"<>|]/g,'_'); }
+
+    // fallback local storage
+    function saveListsLocal(){ localStorage.setItem(KEY_LISTS, JSON.stringify(lists)); renderLists(); }
+    function saveRecordsLocal(){ localStorage.setItem(KEY_RECORDS, JSON.stringify(records)); updateTotals(); renderLog(); }
+    function loadLocal(){ lists = JSON.parse(localStorage.getItem(KEY_LISTS) || '[]'); records = JSON.parse(localStorage.getItem(KEY_RECORDS) || '{}'); renderLists(); renderLog(); updateTotals(); }
+
+    // Firestore helpers
+    function createTripFirestore(trip){ return db.collection('trips').doc(trip.id).set(trip); }
+    function deleteTripFirestore(id){ return db.collection('trips').doc(id).delete(); }
+    function createOrUpdateRecordFirestore(tripId, key, record){ return db.collection('trips').doc(tripId).collection('records').doc(key).set(record, { merge: true }); }
+
+    function renderLists(){
+      listsDiv.innerHTML = '';
+      if(lists.length===0){ listsDiv.innerHTML = '<div class="small">Nenhuma viagem criada.</div>'; return; }
+      lists.slice().reverse().forEach(l=>{
+        const div = document.createElement('div');
+        div.className='list-item';
+        const left = document.createElement('div');
+        left.innerHTML = `<strong>${l.linha}</strong><div class="small">${l.semana}</div><div class="small">Motorista: ${l.motorista || '---'}</div>`;
+        const right = document.createElement('div');
+        const open = document.createElement('button'); open.textContent='Abrir'; open.onclick = ()=>openList(l.id);
+        const downloadAll = document.createElement('button'); downloadAll.textContent='ZIP'; downloadAll.className='ghost'; downloadAll.onclick = ()=>downloadListZipFromNames(l.generatedNames || []);
+        const del = document.createElement('button'); del.textContent='Excluir'; del.style.background='#dc3545';
+        del.onclick = ()=>{ if(confirm('Excluir viagem?')){ if(useFirestore){ deleteTripFirestore(l.id); } else { lists=lists.filter(x=>x.id!==l.id); delete records[l.id]; saveListsLocal(); saveRecordsLocal(); } } };
+        right.appendChild(open); right.appendChild(downloadAll); right.appendChild(del);
+        div.appendChild(left); div.appendChild(right); listsDiv.appendChild(div);
+      });
+    }
+
+    function generateId(){ return 't'+Date.now()+Math.floor(Math.random()*1000); }
+
+    btnSalvarViagem.addEventListener('click', async ()=>{
+      const linha = txtLinha.value.trim();
+      const semana = txtSemana.value.trim();
+      const motorista = txtMotoristaViagem.value.trim();
+      if(!linha||!semana){ alert('Preencha Linha e Semana.'); return; }
+      const id = generateId();
+      const tripObj = { id, linha, semana, motorista, generatedNames:[], createdAt: Date.now() };
+      if(useFirestore){
+        try{
+          await createTripFirestore(tripObj);
+          txtLinha.value=''; txtSemana.value=''; txtMotoristaViagem.value='';
+          alert('Viagem salva na nuvem. Aguarde sincronização em outros aparelhos.');
+        }catch(e){ console.error(e); alert('Erro ao salvar na nuvem: '+e.message); }
+      } else {
+        lists.push(tripObj);
+        saveListsLocal();
+        txtLinha.value=''; txtSemana.value=''; txtMotoristaViagem.value='';
+        alert('Viagem salva localmente. Para sincronizar entre aparelhos, cole o firebaseConfig no topo do arquivo.');
+      }
+    });
+
+    btnLimparViagem.addEventListener('click', ()=>{ txtLinha.value=''; txtSemana.value=''; txtMotoristaViagem.value=''; });
+
+    // QR generation
+    btnGerarQR.addEventListener('click', ()=>{
+      const nomes = txtNomesQR.value.split(/\r?\n/).map(s=>s.trim()).filter(s=>s);
+      if(!nomes.length){ alert('Informe os nomes das peças'); return; }
+      qrArea.innerHTML = '';
+      const grid = document.createElement('div'); grid.className='qr-grid';
+      nomes.forEach(nome=>{
+        const card = document.createElement('div'); card.className='qr-card';
+        const canvasQR = document.createElement('canvas'); canvasQR.width=120; canvasQR.height=120;
+        QRCode.toCanvas(canvasQR, nome, {width:120}, (err)=>{ if(err) console.error(err); });
+        const p = document.createElement('div'); p.textContent = nome; p.style.marginTop='6px'; p.className='small';
+        const btnDL = document.createElement('button'); btnDL.textContent='Baixar QR'; btnDL.style.marginTop='6px';
+        btnDL.onclick = ()=>{ const a = document.createElement('a'); a.href = canvasQR.toDataURL(); a.download = sanitizeFileName(nome)+'.png'; a.click(); };
+        card.appendChild(canvasQR); card.appendChild(p); card.appendChild(btnDL); grid.appendChild(card);
+      });
+      const zipBtn = document.createElement('button'); zipBtn.textContent='Baixar todos (ZIP)'; zipBtn.style.marginTop='10px'; zipBtn.onclick = ()=>downloadListZipFromCanvas(grid);
+      qrArea.appendChild(grid); qrArea.appendChild(zipBtn);
+    });
+    btnLimparQR.addEventListener('click', ()=>{ txtNomesQR.value=''; qrArea.innerHTML=''; });
+
+    async function downloadListZipFromCanvas(grid){ const canvases = grid.querySelectorAll('canvas'); if(canvases.length===0) return alert('Nenhum QR para baixar.'); const zip = new JSZip(); for(const cvs of canvases){ const dataUrl = cvs.toDataURL(); const base64 = dataUrl.split(',')[1]; const name = cvs.nextSibling.textContent.trim(); zip.file(sanitizeFileName(name)+'.png', base64, {base64:true}); } const blob = await zip.generateAsync({type:'blob'}); saveAs(blob, `qrcodes_${(new Date()).toISOString().slice(0,10)}.zip`); }
+    async function downloadListZipFromNames(names){ if(!names || names.length===0) return alert('Nenhum QR gerado para esta viagem.'); const zip = new JSZip(); for(const nome of names){ const canvasTmp = document.createElement('canvas'); canvasTmp.width=300; canvasTmp.height=300; try{ await QRCode.toCanvas(canvasTmp, nome, {width:300}); const dataUrl = canvasTmp.toDataURL(); const base64 = dataUrl.split(',')[1]; zip.file(sanitizeFileName(nome)+'.png', base64, {base64:true}); }catch(e){ console.error(e); } } const blob = await zip.generateAsync({type:'blob'}); saveAs(blob, `qrcodes_${(new Date()).toISOString().slice(0,10)}.zip`); }
+
+    // open trip
+    async function openList(id){
+      if(useFirestore){
+        currentTripId = id;
+        const doc = await db.collection('trips').doc(id).get();
+        currentTrip = doc.exists ? doc.data() : null;
+        selViagem.textContent = currentTrip ? `${currentTrip.linha} — ${currentTrip.semana} (Motorista: ${currentTrip.motorista || '---'})` : '(nenhuma)';
+        helpMsg.textContent='Viagem selecionada. Aguardando registros (sincronizados).';
+        listenRecordsFirestore(id);
+      } else {
+        const l = lists.find(x=>x.id===id); if(!l) return;
+        currentTripId = id; currentTrip = l; selViagem.textContent = `${l.linha} — ${l.semana} (Motorista: ${l.motorista || '---'})`; helpMsg.textContent='Viagem selecionada. Agora escolha a operação e inicie a câmera.'; renderLog();
+      }
+    }
+
+    // Camera & scan
+    let stream = null; let scanning=false; let lastScans = {};
+    btnStart.addEventListener('click', async ()=>{
+      if(!currentTripId){ alert('Selecione uma viagem antes de iniciar a câmera.'); return; }
+      if(!selOperacao.value){ alert('Escolha a operação (Carregamento ou Descarga).'); return; }
+      if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ cameraStatus.textContent = 'Câmera não suportada neste navegador.'; return; }
+      try{
+        cameraStatus.textContent = 'Solicitando permissão...';
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = stream; await video.play(); scanning = true; cameraStatus.textContent = 'Câmera ativa'; scanLoop();
+      }catch(err){
+        console.error(err);
+        cameraStatus.textContent = 'Não foi possível acessar a câmera. Verifique permissões.';
+        alert('Erro ao acessar câmera: ' + (err && err.message ? err.message : err));
+      }
+    });
+    btnStop.addEventListener('click', ()=>{ stopCamera(); });
+    function stopCamera(){ scanning=false; if(stream){ stream.getTracks().forEach(t=>t.stop()); stream=null; } video.pause(); video.srcObject = null; cameraStatus.textContent = 'Câmera: inativa'; }
+    function triggerBeep(){ try{ beep.currentTime=0; beep.play(); }catch(e){} }
+    function formatDate(d){ const pad=n=>n.toString().padStart(2,'0'); return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+
+    // Records handling
+    function addOrUpdateRecordLocal(tripId, code){
+      const op = selOperacao.value || '---';
+      if(!records[tripId]) records[tripId] = {};
+      const key = code;
+      if(!records[tripId][key]){ records[tripId][key] = { 'Data e Hora': formatDate(new Date()), 'Motorista': (lists.find(x=>x.id===tripId)||{}).motorista || '', 'Codigo': code, 'Carregamento':0, 'Descarga':0 }; }
+      records[tripId][key]['Data e Hora'] = formatDate(new Date());
+      if(op === 'Carregamento') records[tripId][key]['Carregamento'] += 1;
+      if(op === 'Descarga') records[tripId][key]['Descarga'] += 1;
+      saveRecordsLocal();
+    }
+
+    async function addOrUpdateRecordFirestore(tripId, code){
+      const op = selOperacao.value || '---';
+      const key = code;
+      const tripSnap = await db.collection('trips').doc(tripId).get();
+      const driverUsed = tripSnap.exists ? tripSnap.data().motorista || '' : '';
+      const docRef = db.collection('trips').doc(tripId).collection('records').doc(key);
+      const snap = await docRef.get();
+      if(!snap.exists){
+        const base = { 'Data e Hora': formatDate(new Date()), 'Motorista': driverUsed, 'Codigo': code, 'Carregamento':0, 'Descarga':0 };
+        if(op==='Carregamento') base.Carregamento = 1;
+        if(op==='Descarga') base.Descarga = 1;
+        await docRef.set(base);
+      } else {
+        const data = snap.data();
+        const update = { 'Data e Hora': formatDate(new Date()) };
+        if(op==='Carregamento') update.Carregamento = (data.Carregamento||0) + 1;
+        if(op==='Descarga') update.Descarga = (data.Descarga||0) + 1;
+        await docRef.set(update, { merge: true });
+      }
+    }
+
+    function renderLog(){
+      if(!currentTripId || !records[currentTripId]){ logBox.innerHTML = '<div class="small">Nenhum registro ainda para esta viagem.</div>'; return; }
+      const arr = Object.values(records[currentTripId]).slice().reverse();
+      let html = '<table><thead><tr><th>Data</th><th>Motorista</th><th>Peça</th><th>Carreg.</th><th>Desc.</th></tr></thead><tbody>';
+      for(const r of arr.slice(0,200)){
+        html += `<tr><td>${r['Data e Hora']}</td><td>${r['Motorista']}</td><td>${r['Codigo']}</td><td>${r['Carregamento']||0}</td><td>${r['Descarga']||0}</td></tr>`;
+      }
+      html += '</tbody></table>';
+      logBox.innerHTML = html;
+    }
+
+    function updateTotals(){
+      let loaded=0, unloaded=0;
+      if(currentTripId && records[currentTripId]){
+        for(const k in records[currentTripId]){
+          const r = records[currentTripId][k];
+          loaded += (r.Carregamento||0);
+          unloaded += (r.Descarga||0);
+        }
+      }
+      totalCarregadoSpan.textContent = loaded;
+      totalDescargSpan.textContent = unloaded;
+    }
+
+    function scanLoop(){
+      if(!scanning) return;
+      if(video.readyState === video.HAVE_ENOUGH_DATA){
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        ctx.drawImage(video,0,0,canvas.width,canvas.height);
+        const img = ctx.getImageData(0,0,canvas.width,canvas.height);
+        const code = jsQR(img.data,img.width,img.height,{inversionAttempts:'attemptBoth'});
+        if(code){
+          const text = code.data.trim();
+          const now = Date.now();
+          if(!lastScans[text] || (now - lastScans[text] > 600)){
+            lastScans[text]=now;
+            triggerBeep();
+            if(useFirestore){
+              addOrUpdateRecordFirestore(currentTripId, text).catch(e=>console.error(e));
+            } else {
+              addOrUpdateRecordLocal(currentTripId, text);
+            }
+          }
+        }
+      }
+      requestAnimationFrame(scanLoop);
+    }
+
+    // Firestore listeners
+    function listenTripsFirestore(){
+      if(!useFirestore) return;
+      db.collection('trips').orderBy('createdAt','desc').onSnapshot(snap=>{
+        lists = [];
+        snap.forEach(doc=>{
+          lists.push(doc.data());
+        });
+        renderLists();
+      }, err=>{ console.error('Trips snapshot error', err); });
+    }
+    function listenRecordsFirestore(tripId){
+      if(!useFirestore) return;
+      records[tripId] = {};
+      db.collection('trips').doc(tripId).collection('records').onSnapshot(snap=>{
+        snap.forEach(doc=>{
+          records[tripId][doc.id] = doc.data();
+        });
+        renderLog(); updateTotals();
+      }, err=>{ console.error('Records snapshot error', err); });
+    }
+
+    // export xlsx
+    function exportTripExcel(tripId){
+      if(!tripId) return alert('Selecione uma viagem.');
+      const l = lists.find(x=>x.id===tripId);
+      if(!l) return alert('Viagem não encontrada.');
+      const recs = records[tripId] ? Object.values(records[tripId]) : [];
+      if(recs.length===0) return alert('Sem registros para exportar.');
+      const ws = XLSX.utils.json_to_sheet(recs);
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Registros');
+      const fname = `Viagem_${sanitizeFileName(l.linha)}_${sanitizeFileName(l.semana)}_${(new Date()).toISOString().replace(/[:.]/g,'-')}.xlsx`;
+      XLSX.writeFile(wb,fname);
+    }
+    btnExport.addEventListener('click', ()=>{ exportTripExcel(currentTripId); });
+
+    // initial load
+    if(useFirestore){
+      listenTripsFirestore();
+    } else {
+      loadLocal();
+    }
+    setInterval(()=>{ const cutoff = Date.now() - 3000; for(const k in lastScans) if(lastScans[k] < cutoff) delete lastScans[k]; },3000);
+
+  </script>
+</body>
+</html>
